@@ -1,41 +1,26 @@
 #!/usr/bin/env bash
 
 # ============================================================
-# NS-3 + NetAnim Complete Ubuntu Installer
-# ============================================================
+# NS-3 + NetAnim Complete Ubuntu Installation Script
 #
-# Installs:
-#   - ns-3.48
-#   - NetAnim
-#   - Qt5 development libraries
-#   - CMake / Ninja
-#   - GCC/G++
-#   - Python 3
-#   - Git
-#   - tcpdump
-#   - SQLite
-#   - libxml2
-#   - Wireshark
-#   - debugging/development tools
+# Target:
+#   ns-3.48
+#   NetAnim
 #
-# Creates global commands:
+# Installation directory:
+#   ~/network-simulation
+#
+# Global commands:
 #   ns3
 #   netanim
 #
-# Installation directory:
-#   ~/network-simulation/
-#
-# Existing ns-3/NetAnim directories are backed up rather
-# than blindly deleted.
-#
-# NS-2/NAM packages are removed, but general development
-# packages are NOT purged.
+# Tested conceptually for Ubuntu 24.04+
 # ============================================================
 
 set -Eeuo pipefail
 
 # ------------------------------------------------------------
-# Colors
+# COLORS
 # ------------------------------------------------------------
 
 RED='\033[0;31m'
@@ -46,356 +31,429 @@ CYAN='\033[0;36m'
 NC='\033[0m'
 
 # ------------------------------------------------------------
-# Functions
+# CONFIGURATION
 # ------------------------------------------------------------
 
-log() {
-    echo -e "${BLUE}[INFO]${NC} $1"
+NS3_VERSION="3.48"
+
+INSTALL_DIR="${HOME}/network-simulation"
+NS3_DIR="${INSTALL_DIR}/ns-${NS3_VERSION}"
+NETANIM_DIR="${INSTALL_DIR}/netanim"
+
+NS3_ARCHIVE_URL="https://www.nsnam.org/releases/ns-allinone-${NS3_VERSION}.tar.bz2"
+
+# ------------------------------------------------------------
+# HELPER FUNCTIONS
+# ------------------------------------------------------------
+
+print_header()
+{
+    echo
+    echo -e "${BLUE}============================================================${NC}"
+    echo -e "${BLUE}$1${NC}"
+    echo -e "${BLUE}============================================================${NC}"
+    echo
 }
 
-success() {
-    echo -e "${GREEN}[ OK ]${NC} $1"
+success()
+{
+    echo -e "${GREEN}[OK]${NC} $1"
 }
 
-warn() {
-    echo -e "${YELLOW}[WARN]${NC} $1"
+info()
+{
+    echo -e "${CYAN}[INFO]${NC} $1"
 }
 
-error() {
+warning()
+{
+    echo -e "${YELLOW}[WARNING]${NC} $1"
+}
+
+error()
+{
     echo -e "${RED}[ERROR]${NC} $1"
 }
 
-section() {
-    echo
-    echo -e "${CYAN}============================================================${NC}"
-    echo -e "${CYAN}$1${NC}"
-    echo -e "${CYAN}============================================================${NC}"
-    echo
-}
-
-die() {
-    error "$1"
-    exit 1
-}
-
-cleanup_on_error() {
-    echo
+cleanup_on_error()
+{
     error "Installation failed."
-    error "Check the error above."
-    exit 1
+    error "The last command that failed was:"
+    echo "    ${BASH_COMMAND}"
+    echo
+    error "Check the output above for the actual cause."
 }
 
 trap cleanup_on_error ERR
 
 # ------------------------------------------------------------
-# Basic checks
+# CHECK ROOT
 # ------------------------------------------------------------
-
-section "Checking operating system"
 
 if [[ "${EUID}" -eq 0 ]]; then
-    die "Do not run this script directly as root. Run it as your normal Ubuntu user."
-fi
-
-if [[ ! -f /etc/os-release ]]; then
-    die "Cannot determine operating system."
-fi
-
-source /etc/os-release
-
-if [[ "${ID:-}" != "ubuntu" ]]; then
-    warn "This script was designed for Ubuntu."
-    warn "Detected: ${PRETTY_NAME:-unknown}"
-fi
-
-log "Operating system: ${PRETTY_NAME:-unknown}"
-log "User: ${USER}"
-log "Home: ${HOME}"
-
-# ------------------------------------------------------------
-# Detect architecture
-# ------------------------------------------------------------
-
-ARCH="$(dpkg --print-architecture)"
-
-log "Architecture: ${ARCH}"
-
-if [[ "${ARCH}" != "amd64" && "${ARCH}" != "arm64" ]]; then
-    warn "Architecture ${ARCH} has not been tested by this script."
+    error "Do not run this script as root."
+    echo
+    echo "Run it as your normal Ubuntu user:"
+    echo
+    echo "    ./install-network-simulation.sh"
+    echo
+    exit 1
 fi
 
 # ------------------------------------------------------------
-# Disk space
+# SYSTEM INFORMATION
 # ------------------------------------------------------------
 
-section "Checking disk space"
+print_header "SYSTEM INFORMATION"
 
-AVAILABLE_GB="$(df -BG "${HOME}" | awk 'NR==2 {gsub("G","",$4); print $4}')"
+if [[ -f /etc/os-release ]]; then
+    source /etc/os-release
 
-log "Available disk space: ${AVAILABLE_GB} GB"
-
-if (( AVAILABLE_GB < 10 )); then
-    warn "Less than 10 GB free space is available."
-    warn "ns-3 compilation can require several GB of disk space."
-fi
-
-# ------------------------------------------------------------
-# Remove NS-2/NAM only
-# ------------------------------------------------------------
-
-section "Removing old NS-2 / NAM packages"
-
-sudo apt-get update
-
-# Do NOT purge general development packages.
-# Only remove old NS-2/NAM packages if they exist.
-
-if dpkg-query -W -f='${Status}\n' ns2 2>/dev/null | grep -q "install ok installed"; then
-    log "Removing ns2..."
-    sudo apt-get remove --purge -y ns2 || true
+    echo "Distribution : ${PRETTY_NAME:-Unknown}"
+    echo "Architecture : $(uname -m)"
+    echo "Kernel       : $(uname -r)"
+    echo "User         : ${USER}"
 else
-    log "ns2 package is not installed."
+    warning "Could not determine operating system."
 fi
 
-if dpkg-query -W -f='${Status}\n' nam 2>/dev/null | grep -q "install ok installed"; then
-    log "Removing nam..."
-    sudo apt-get remove --purge -y nam || true
-else
-    log "nam package is not installed."
-fi
-
-sudo apt-get autoremove --purge -y
+echo
 
 # ------------------------------------------------------------
-# Remove old manually installed NS-2/NAM binaries
+# UPDATE SYSTEM
 # ------------------------------------------------------------
 
-section "Checking old manually installed NS-2/NAM binaries"
+print_header "UPDATING APT"
 
-for binary in ns nam ns2; do
+sudo apt update
 
-    if [[ -e "/usr/local/bin/${binary}" ]]; then
-        warn "Found /usr/local/bin/${binary}"
-
-        read -r -p \
-            "Remove /usr/local/bin/${binary}? [y/N]: " answer
-
-        if [[ "${answer}" =~ ^[Yy]$ ]]; then
-            sudo rm -f "/usr/local/bin/${binary}"
-            success "Removed /usr/local/bin/${binary}"
-        else
-            warn "Keeping /usr/local/bin/${binary}"
-        fi
-    fi
-
-done
+success "APT package lists updated."
 
 # ------------------------------------------------------------
-# Install dependencies
+# REMOVE ONLY OLD NS2 / NAM
 # ------------------------------------------------------------
 
-section "Installing system dependencies"
+print_header "CLEANING OLD NS-2 / NAM INSTALLATION"
 
-sudo apt-get update
+info "This script intentionally does NOT remove your existing ns-3 installation."
+info "It only removes old NS-2/NAM packages if they exist."
 
-PACKAGES=(
-    build-essential
-    g++
-    gcc
-    make
-    python3
-    python3-dev
-    python3-pip
-    python3-setuptools
-    pkg-config
-
-    cmake
-    ninja-build
-
-    git
-    wget
-    curl
-    unzip
-    tar
-    bzip2
-
-    qtbase5-dev
-    qtchooser
-    qt5-qmake
-    qtbase5-dev-tools
-
-    tcpdump
-
-    sqlite3
-    libsqlite3-dev
-
-    libxml2
-    libxml2-dev
-
-    gdb
-    valgrind
-    ccache
-
-    pkg-config
-
-    wireshark
+NS2_PACKAGES=(
+    ns2
+    nam
 )
 
-log "Installing required packages..."
-
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "${PACKAGES[@]}"
-
-success "System dependencies installed."
-
-# ------------------------------------------------------------
-# Versions
-# ------------------------------------------------------------
-
-NS3_VERSION="3.48"
-
-INSTALL_ROOT="${HOME}/network-simulation"
-NS3_DIR="${INSTALL_ROOT}/ns-${NS3_VERSION}"
-NETANIM_DIR="${INSTALL_ROOT}/netanim"
-
-BIN_DIR="${HOME}/.local/bin"
-
-mkdir -p "${INSTALL_ROOT}"
-mkdir -p "${BIN_DIR}"
-
-# ------------------------------------------------------------
-# Backup existing installation
-# ------------------------------------------------------------
-
-section "Preparing network-simulation directory"
-
-backup_existing() {
-
-    local target="$1"
-
-    if [[ -e "${target}" ]]; then
-
-        local timestamp
-        timestamp="$(date +%Y%m%d-%H%M%S)"
-
-        local backup="${target}.backup-${timestamp}"
-
-        warn "Existing directory found:"
-        warn "${target}"
-
-        log "Moving existing directory to:"
-        log "${backup}"
-
-        mv "${target}" "${backup}"
-
-        success "Existing directory backed up."
-
+for package in "${NS2_PACKAGES[@]}"; do
+    if dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q "install ok installed"; then
+        warning "Removing installed package: $package"
+        sudo apt purge -y "$package"
+    else
+        info "$package is not installed."
     fi
-}
+done
 
-backup_existing "${NS3_DIR}"
-backup_existing "${NETANIM_DIR}"
+sudo apt autoremove -y
+
+success "Old NS-2/NAM cleanup completed."
 
 # ------------------------------------------------------------
-# Download NS-3
+# INSTALL COMPILERS / BUILD TOOLS
 # ------------------------------------------------------------
 
-section "Downloading NS-3 ${NS3_VERSION}"
+print_header "INSTALLING BUILD DEPENDENCIES"
 
-cd "${INSTALL_ROOT}"
+sudo apt install -y \
+    build-essential \
+    g++ \
+    gcc \
+    make \
+    cmake \
+    ninja-build \
+    pkg-config \
+    git \
+    mercurial \
+    wget \
+    curl \
+    unzip \
+    tar \
+    bzip2 \
+    python3 \
+    python3-dev \
+    python3-pip \
+    python3-setuptools \
+    python3-venv
 
-NS3_ARCHIVE="ns-${NS3_VERSION}.tar.bz2"
-NS3_URL="https://www.nsnam.org/releases/${NS3_ARCHIVE}"
+success "Core build tools installed."
 
-if [[ ! -f "${NS3_ARCHIVE}" ]]; then
+# ------------------------------------------------------------
+# INSTALL NETANIM / QT5
+# ------------------------------------------------------------
 
-    log "Downloading:"
-    log "${NS3_URL}"
+print_header "INSTALLING QT5 / NETANIM DEPENDENCIES"
 
-    wget -O "${NS3_ARCHIVE}" "${NS3_URL}"
+sudo apt install -y \
+    qtbase5-dev \
+    qtchooser \
+    qt5-qmake \
+    qtbase5-dev-tools
 
-else
+success "Qt5 development environment installed."
 
-    log "NS-3 archive already exists."
+# ------------------------------------------------------------
+# INSTALL NETWORK ANALYSIS TOOLS
+# ------------------------------------------------------------
+
+print_header "INSTALLING NETWORK ANALYSIS TOOLS"
+
+sudo apt install -y \
+    tcpdump \
+    wireshark \
+    sqlite3 \
+    libsqlite3-dev \
+    libxml2 \
+    libxml2-dev
+
+success "Network analysis dependencies installed."
+
+# ------------------------------------------------------------
+# OPTIONAL / USEFUL NS-3 DEPENDENCIES
+# ------------------------------------------------------------
+
+print_header "INSTALLING ADDITIONAL NS-3 DEPENDENCIES"
+
+sudo apt install -y \
+    libeigen3-dev \
+    libgsl-dev \
+    libgslcblas0 \
+    gsl-bin \
+    libboost-all-dev
+
+success "Additional ns-3 dependencies installed."
+
+# ------------------------------------------------------------
+# OPTIONAL MPI SUPPORT
+# ------------------------------------------------------------
+
+print_header "INSTALLING MPI SUPPORT"
+
+sudo apt install -y \
+    openmpi-bin \
+    openmpi-common \
+    openmpi-doc \
+    libopenmpi-dev
+
+success "MPI support installed."
+
+# ------------------------------------------------------------
+# VERIFY COMPILERS / TOOLS
+# ------------------------------------------------------------
+
+print_header "VERIFYING BUILD TOOLS"
+
+echo "g++:"
+g++ --version | head -n 1
+
+echo
+
+echo "cmake:"
+cmake --version | head -n 1
+
+echo
+
+echo "ninja:"
+ninja --version
+
+echo
+
+echo "python3:"
+python3 --version
+
+echo
+
+echo "git:"
+git --version
+
+echo
+
+echo "qmake:"
+qmake --version
+
+echo
+
+success "Build tools verified."
+
+# ------------------------------------------------------------
+# CREATE INSTALLATION DIRECTORY
+# ------------------------------------------------------------
+
+print_header "PREPARING INSTALLATION DIRECTORY"
+
+mkdir -p "${INSTALL_DIR}"
+
+success "Installation directory:"
+echo "    ${INSTALL_DIR}"
+
+# ------------------------------------------------------------
+# DOWNLOAD NS-3.48
+# ------------------------------------------------------------
+
+print_header "INSTALLING NS-3.${NS3_VERSION}"
+
+cd "${INSTALL_DIR}"
+
+if [[ -d "${NS3_DIR}" ]]; then
+
+    warning "NS-3.${NS3_VERSION} already exists:"
+    echo "    ${NS3_DIR}"
+
+    read -r -p "Delete and reinstall NS-3.${NS3_VERSION}? [y/N]: " ANSWER
+
+    if [[ "${ANSWER}" =~ ^[Yy]$ ]]; then
+        rm -rf "${NS3_DIR}"
+        success "Existing ns-3 directory removed."
+    else
+        info "Keeping existing ns-3 installation."
+    fi
 fi
 
 # ------------------------------------------------------------
-# Extract NS-3
+# DOWNLOAD / EXTRACT NS-3
 # ------------------------------------------------------------
-
-section "Extracting NS-3"
-
-tar -xjf "${NS3_ARCHIVE}"
 
 if [[ ! -d "${NS3_DIR}" ]]; then
-    die "NS-3 directory was not created: ${NS3_DIR}"
+
+    ARCHIVE="${INSTALL_DIR}/ns-allinone-${NS3_VERSION}.tar.bz2"
+
+    if [[ ! -f "${ARCHIVE}" ]]; then
+
+        info "Downloading ns-3.${NS3_VERSION}..."
+
+        wget \
+            --progress=bar:force \
+            -O "${ARCHIVE}" \
+            "${NS3_ARCHIVE_URL}"
+
+        success "ns-3 archive downloaded."
+
+    else
+
+        info "ns-3 archive already exists."
+
+    fi
+
+    info "Extracting ns-3..."
+
+    tar -xjf "${ARCHIVE}"
+
+    success "ns-3 extracted."
+
+    # The allinone archive normally contains ns-${VERSION}
+    if [[ ! -d "${NS3_DIR}" ]]; then
+        error "Could not find ${NS3_DIR} after extraction."
+        exit 1
+    fi
+
 fi
 
-success "NS-3 source extracted."
-
-# ------------------------------------------------------------
-# Configure NS-3
-# ------------------------------------------------------------
-
-section "Configuring NS-3"
-
 cd "${NS3_DIR}"
+
+success "Using ns-3 directory:"
+echo "    ${NS3_DIR}"
+
+# ------------------------------------------------------------
+# CONFIGURE NS-3
+# ------------------------------------------------------------
+
+print_header "CONFIGURING NS-3"
+
+info "Running ns-3 configure."
 
 ./ns3 configure \
     --enable-examples \
     --enable-tests
 
-success "NS-3 configuration completed."
+success "ns-3 configuration completed."
 
 # ------------------------------------------------------------
-# Build NS-3
+# BUILD NS-3
 # ------------------------------------------------------------
 
-section "Building NS-3"
+print_header "BUILDING NS-3"
 
-log "Using $(nproc) CPU cores."
+CPU_COUNT="$(nproc)"
 
-./ns3 build -j"$(nproc)"
+info "Detected ${CPU_COUNT} CPU threads."
 
-success "NS-3 build completed."
+./ns3 build -j "${CPU_COUNT}"
+
+success "ns-3 build completed."
 
 # ------------------------------------------------------------
-# Verify NS-3
+# RUN NS-3 TEST SUITE
 # ------------------------------------------------------------
 
-section "Testing NS-3"
+print_header "RUNNING NS-3 TEST SUITE"
 
-log "Running hello-simulator..."
+info "This may take a while."
 
-HELLO_OUTPUT="$(./ns3 run hello-simulator 2>&1)"
+./test.py
 
-echo "${HELLO_OUTPUT}"
+success "ns-3 test suite completed."
 
-if echo "${HELLO_OUTPUT}" | grep -qi "hello"; then
-    success "NS-3 hello-simulator test passed."
-else
-    warn "hello-simulator did not produce the expected text."
-    warn "NS-3 may still be installed correctly."
+# ------------------------------------------------------------
+# BASIC NS-3 EXAMPLE TEST
+# ------------------------------------------------------------
+
+print_header "RUNNING BASIC NS-3 EXAMPLE"
+
+info "Running first example."
+
+./ns3 run hello-simulator
+
+success "Basic ns-3 example executed."
+
+# ------------------------------------------------------------
+# BUILD / INSTALL NETANIM
+# ------------------------------------------------------------
+
+print_header "INSTALLING NETANIM"
+
+cd "${INSTALL_DIR}"
+
+if [[ -d "${NETANIM_DIR}" ]]; then
+    warning "NetAnim directory already exists."
+
+    read -r -p "Delete and rebuild NetAnim? [y/N]: " ANSWER
+
+    if [[ "${ANSWER}" =~ ^[Yy]$ ]]; then
+        rm -rf "${NETANIM_DIR}"
+        success "Existing NetAnim directory removed."
+    else
+        info "Keeping existing NetAnim source."
+    fi
 fi
 
-# ------------------------------------------------------------
-# Build NetAnim
-# ------------------------------------------------------------
+if [[ ! -d "${NETANIM_DIR}" ]]; then
 
-section "Downloading NetAnim"
+    info "Cloning NetAnim from the official nsnam repository."
 
-cd "${INSTALL_ROOT}"
+    git clone \
+        https://gitlab.com/nsnam/netanim.git \
+        "${NETANIM_DIR}"
 
-git clone https://gitlab.com/nsnam/netanim.git "${NETANIM_DIR}"
+    success "NetAnim source downloaded."
 
-success "NetAnim source downloaded."
-
-# ------------------------------------------------------------
-# Build NetAnim
-# ------------------------------------------------------------
-
-section "Building NetAnim"
+fi
 
 cd "${NETANIM_DIR}"
+
+# ------------------------------------------------------------
+# NETANIM BUILD
+# ------------------------------------------------------------
+
+print_header "BUILDING NETANIM"
+
+rm -rf build
 
 mkdir -p build
 
@@ -403,229 +461,250 @@ cd build
 
 cmake ..
 
-cmake --build . -j"$(nproc)"
+cmake --build . --parallel "$(nproc)"
+
+success "NetAnim build completed."
 
 # ------------------------------------------------------------
-# Locate NetAnim executable
+# FIND NETANIM EXECUTABLE
 # ------------------------------------------------------------
 
-section "Locating NetAnim executable"
+print_header "LOCATING NETANIM EXECUTABLE"
 
 NETANIM_BINARY=""
 
 if [[ -x "${NETANIM_DIR}/build/netanim" ]]; then
+
     NETANIM_BINARY="${NETANIM_DIR}/build/netanim"
 
 elif [[ -x "${NETANIM_DIR}/build/bin/netanim" ]]; then
+
     NETANIM_BINARY="${NETANIM_DIR}/build/bin/netanim"
 
-elif [[ -x "${NETANIM_DIR}/build/NetAnim" ]]; then
-    NETANIM_BINARY="${NETANIM_DIR}/build/NetAnim"
+else
 
-elif [[ -x "${NETANIM_DIR}/build/bin/NetAnim" ]]; then
-    NETANIM_BINARY="${NETANIM_DIR}/build/bin/NetAnim"
-
-fi
-
-if [[ -z "${NETANIM_BINARY}" ]]; then
-
-    warn "NetAnim executable was not found in the expected locations."
-
-    log "Searching entire NetAnim tree..."
-
-    FOUND="$(find "${NETANIM_DIR}" \
+    FOUND_NETANIM="$(find "${NETANIM_DIR}/build" \
         -type f \
-        \( -name netanim -o -name NetAnim \) \
+        -name 'netanim' \
         -perm -111 \
-        2>/dev/null | head -n 1 || true)"
+        -print \
+        -quit || true)"
 
-    if [[ -n "${FOUND}" ]]; then
-        NETANIM_BINARY="${FOUND}"
+    if [[ -n "${FOUND_NETANIM}" ]]; then
+        NETANIM_BINARY="${FOUND_NETANIM}"
     fi
+
 fi
 
 if [[ -z "${NETANIM_BINARY}" ]]; then
-    die "NetAnim build completed but executable could not be located."
+    error "NetAnim executable could not be found."
+    echo
+    echo "Searching build directory:"
+    find "${NETANIM_DIR}/build" -maxdepth 3 -type f -print
+    exit 1
 fi
 
-success "NetAnim found:"
-success "${NETANIM_BINARY}"
+success "NetAnim executable found:"
+echo "    ${NETANIM_BINARY}"
 
 # ------------------------------------------------------------
-# Create global commands
+# CREATE GLOBAL COMMAND FOR NS3
 # ------------------------------------------------------------
 
-section "Creating global commands"
+print_header "CREATING GLOBAL NS3 COMMAND"
 
-# ns3 launcher
-ln -sfn "${NS3_DIR}/ns3" "${BIN_DIR}/ns3"
+sudo ln -sf \
+    "${NS3_DIR}/ns3" \
+    /usr/local/bin/ns3
 
-# NetAnim launcher
-ln -sfn "${NETANIM_BINARY}" "${BIN_DIR}/netanim"
-
-success "Created:"
-success "${BIN_DIR}/ns3"
-success "${BIN_DIR}/netanim"
+success "Global ns3 command created."
 
 # ------------------------------------------------------------
-# Configure PATH
+# CREATE GLOBAL COMMAND FOR NETANIM
 # ------------------------------------------------------------
 
-section "Configuring PATH"
+print_header "CREATING GLOBAL NETANIM COMMAND"
 
-PATH_LINE='export PATH="$HOME/.local/bin:$PATH"'
+sudo ln -sf \
+    "${NETANIM_BINARY}" \
+    /usr/local/bin/netanim
 
-if ! grep -Fxq "${PATH_LINE}" "${HOME}/.bashrc" 2>/dev/null; then
-    echo "${PATH_LINE}" >> "${HOME}/.bashrc"
-    log "Added ~/.local/bin to ~/.bashrc"
-else
-    log "~/.local/bin already exists in ~/.bashrc"
-fi
-
-export PATH="${BIN_DIR}:${PATH}"
-
-success "PATH configured."
+success "Global netanim command created."
 
 # ------------------------------------------------------------
-# Verify global commands
+# VERIFY GLOBAL COMMANDS
 # ------------------------------------------------------------
 
-section "Verifying global commands"
+print_header "VERIFYING GLOBAL COMMANDS"
 
-if command -v ns3 >/dev/null 2>&1; then
-    success "ns3 command:"
-    command -v ns3
-else
-    warn "ns3 command not found in current shell."
-fi
+echo "ns3 location:"
+command -v ns3
 
-if command -v netanim >/dev/null 2>&1; then
-    success "netanim command:"
-    command -v netanim
-else
-    warn "netanim command not found in current shell."
-fi
+echo
+
+echo "netanim location:"
+command -v netanim
+
+echo
+
+success "Global commands are available."
 
 # ------------------------------------------------------------
-# Verify compiler
+# VERIFY NS3
 # ------------------------------------------------------------
 
-section "Compiler verification"
+print_header "VERIFYING NS-3"
 
-g++ --version | head -n 1
-cmake --version | head -n 1
-ninja --version
-python3 --version
-qmake --version
+cd "${NS3_DIR}"
+
+echo "NS-3 directory:"
+pwd
+
+echo
+
+echo "NS-3 version information:"
+./ns3 --version || true
+
+echo
+
+echo "Global ns3 command:"
+ns3 --version || true
+
+success "ns-3 command verified."
 
 # ------------------------------------------------------------
-# Verify Qt
+# VERIFY NETANIM
 # ------------------------------------------------------------
 
-section "Qt verification"
+print_header "VERIFYING NETANIM"
 
-if command -v qmake >/dev/null 2>&1; then
-    success "Qt/qmake detected."
-else
-    warn "qmake was not found."
-fi
-
-# ------------------------------------------------------------
-# Verify NetAnim executable
-# ------------------------------------------------------------
-
-section "NetAnim binary verification"
-
+echo "NetAnim executable:"
 ls -lh "${NETANIM_BINARY}"
 
-file "${NETANIM_BINARY}" || true
+echo
 
-if [[ -x "${NETANIM_BINARY}" ]]; then
-    success "NetAnim executable is valid and executable."
-else
-    die "NetAnim executable is not executable."
-fi
+echo "NetAnim command:"
+command -v netanim
 
-# ------------------------------------------------------------
-# Verify NS-3 binary
-# ------------------------------------------------------------
-
-section "NS-3 verification"
-
-ls -lh "${NS3_DIR}/ns3"
-
-if [[ -x "${NS3_DIR}/ns3" ]]; then
-    success "NS-3 launcher is executable."
-else
-    die "NS-3 launcher is missing or not executable."
-fi
+success "NetAnim command verified."
 
 # ------------------------------------------------------------
-# Create a simple test simulation
+# CREATE WORKSPACE
 # ------------------------------------------------------------
 
-section "Creating NS-3 verification simulation"
+print_header "CREATING SIMULATION WORKSPACE"
+
+WORKSPACE="${INSTALL_DIR}/simulations"
+
+mkdir -p "${WORKSPACE}"
+
+mkdir -p \
+    "${WORKSPACE}/xml" \
+    "${WORKSPACE}/pcap" \
+    "${WORKSPACE}/results" \
+    "${WORKSPACE}/logs"
+
+success "Simulation workspace created:"
+echo "    ${WORKSPACE}"
+
+# ------------------------------------------------------------
+# CREATE A SIMPLE TEST SIMULATION
+# ------------------------------------------------------------
+
+print_header "CREATING NS-3 TEST SIMULATION"
 
 TEST_FILE="${NS3_DIR}/scratch/install-test.cc"
 
 cat > "${TEST_FILE}" <<'EOF'
 #include "ns3/core-module.h"
-
-using namespace ns3;
-
-int
-main(int argc, char* argv[])
-{
-    CommandLine cmd;
-    cmd.Parse(argc, argv);
-
-    NS_LOG_UNCOND("NS-3 installation test: SUCCESS");
-
-    Simulator::Stop(Seconds(1.0));
-    Simulator::Run();
-    Simulator::Destroy();
-
-    return 0;
-}
-EOF
-
-cd "${NS3_DIR}"
-
-./ns3 run install-test
-
-success "Custom NS-3 compilation/runtime test passed."
-
-# ------------------------------------------------------------
-# Create NetAnim XML test
-# ------------------------------------------------------------
-
-section "Testing NetAnim-compatible XML generation"
-
-ANIM_TEST_FILE="${NS3_DIR}/scratch/netanim-test.cc"
-
-cat > "${ANIM_TEST_FILE}" <<'EOF'
-#include "ns3/core-module.h"
 #include "ns3/network-module.h"
+#include "ns3/internet-module.h"
+#include "ns3/point-to-point-module.h"
+#include "ns3/applications-module.h"
 #include "ns3/netanim-module.h"
 
 using namespace ns3;
 
-int
-main(int argc, char* argv[])
+int main()
 {
-    CommandLine cmd;
-    cmd.Parse(argc, argv);
-
     NodeContainer nodes;
     nodes.Create(3);
 
-    AnimationInterface anim("netanim-test.xml");
+    PointToPointHelper p2p;
+    p2p.SetDeviceAttribute("DataRate", StringValue("10Mbps"));
+    p2p.SetChannelAttribute("Delay", StringValue("2ms"));
 
-    anim.SetConstantPosition(nodes.Get(0), 10.0, 30.0);
-    anim.SetConstantPosition(nodes.Get(1), 50.0, 30.0);
-    anim.SetConstantPosition(nodes.Get(2), 90.0, 30.0);
+    NetDeviceContainer devices01;
+    devices01 = p2p.Install(nodes.Get(0), nodes.Get(1));
 
-    Simulator::Stop(Seconds(1.0));
+    NetDeviceContainer devices12;
+    devices12 = p2p.Install(nodes.Get(1), nodes.Get(2));
+
+    InternetStackHelper internet;
+    internet.Install(nodes);
+
+    Ipv4AddressHelper address;
+
+    address.SetBase(
+        "10.1.1.0",
+        "255.255.255.0"
+    );
+
+    Ipv4InterfaceContainer interfaces01;
+    interfaces01 = address.Assign(devices01);
+
+    address.SetBase(
+        "10.1.2.0",
+        "255.255.255.0"
+    );
+
+    Ipv4InterfaceContainer interfaces12;
+    interfaces12 = address.Assign(devices12);
+
+    UdpEchoServerHelper echoServer(9);
+
+    ApplicationContainer serverApps =
+        echoServer.Install(nodes.Get(2));
+
+    serverApps.Start(Seconds(1.0));
+    serverApps.Stop(Seconds(10.0));
+
+    UdpEchoClientHelper echoClient(
+        interfaces12.GetAddress(1),
+        9
+    );
+
+    echoClient.SetAttribute(
+        "MaxPackets",
+        UintegerValue(10)
+    );
+
+    echoClient.SetAttribute(
+        "Interval",
+        TimeValue(Seconds(0.5))
+    );
+
+    echoClient.SetAttribute(
+        "PacketSize",
+        UintegerValue(1024)
+    );
+
+    ApplicationContainer clientApps =
+        echoClient.Install(nodes.Get(0));
+
+    clientApps.Start(Seconds(2.0));
+    clientApps.Stop(Seconds(9.0));
+
+    AnimationInterface animation(
+        "${INSTALL_DIR}/simulations/xml/install-test.xml"
+    );
+
+    animation.SetConstantPosition(nodes.Get(0), 0.0, 20.0);
+    animation.SetConstantPosition(nodes.Get(1), 50.0, 20.0);
+    animation.SetConstantPosition(nodes.Get(2), 100.0, 20.0);
+
+    Simulator::Stop(Seconds(10.0));
+
     Simulator::Run();
     Simulator::Destroy();
 
@@ -633,88 +712,117 @@ main(int argc, char* argv[])
 }
 EOF
 
-./ns3 run netanim-test
-
-if [[ -f "${NS3_DIR}/netanim-test.xml" ]]; then
-    success "NetAnim XML generation test passed."
-else
-    die "NetAnim XML file was not generated."
-fi
+success "Test simulation source created:"
+echo "    ${TEST_FILE}"
 
 # ------------------------------------------------------------
-# Remove temporary tests
+# BUILD TEST SIMULATION
 # ------------------------------------------------------------
 
-rm -f "${TEST_FILE}"
-rm -f "${ANIM_TEST_FILE}"
-
-# Keep generated XML as a useful test artifact.
-
-# ------------------------------------------------------------
-# Check optional modules
-# ------------------------------------------------------------
-
-section "Checking NS-3 configuration"
+print_header "BUILDING TEST SIMULATION"
 
 cd "${NS3_DIR}"
 
-./ns3 show_config 2>/dev/null || true
+ns3 build
+
+success "Test simulation built."
 
 # ------------------------------------------------------------
-# Final report
+# RUN TEST SIMULATION
 # ------------------------------------------------------------
 
-section "INSTALLATION COMPLETE"
+print_header "RUNNING TEST SIMULATION"
 
-echo -e "${GREEN}"
-echo "============================================================"
-echo " NS-3 + NetAnim installation completed successfully"
-echo "============================================================"
-echo -e "${NC}"
+ns3 run install-test
 
-echo
+success "Test simulation completed."
+
+# ------------------------------------------------------------
+# VERIFY XML
+# ------------------------------------------------------------
+
+print_header "VERIFYING NETANIM XML OUTPUT"
+
+XML_FILE="${WORKSPACE}/xml/install-test.xml"
+
+if [[ -f "${XML_FILE}" ]]; then
+
+    ls -lh "${XML_FILE}"
+
+    success "NetAnim XML was successfully generated."
+
+else
+
+    error "Expected XML file was not generated:"
+    echo "    ${XML_FILE}"
+
+    exit 1
+
+fi
+
+# ------------------------------------------------------------
+# FINAL VERIFICATION
+# ------------------------------------------------------------
+
+print_header "FINAL INSTALLATION VERIFICATION"
+
 echo "Installation directory:"
-echo "  ${INSTALL_ROOT}"
+echo "    ${INSTALL_DIR}"
+
 echo
 
 echo "NS-3:"
-echo "  ${NS3_DIR}"
+echo "    ${NS3_DIR}"
+
 echo
 
 echo "NetAnim:"
-echo "  ${NETANIM_BINARY}"
+echo "    ${NETANIM_BINARY}"
+
+echo
+
+echo "Simulation workspace:"
+echo "    ${WORKSPACE}"
+
 echo
 
 echo "Global commands:"
-echo "  ns3"
-echo "  netanim"
+echo "    $(command -v ns3)"
+echo "    $(command -v netanim)"
+
 echo
 
-echo "Test XML:"
-echo "  ${NS3_DIR}/netanim-test.xml"
+echo "Generated test animation:"
+echo "    ${XML_FILE}"
+
 echo
 
-echo "Try:"
-echo
-echo "  source ~/.bashrc"
-echo
-echo "  ns3 run hello-simulator"
-echo
-echo "  netanim"
-echo
+echo -e "${GREEN}============================================================${NC}"
+echo -e "${GREEN} INSTALLATION COMPLETED SUCCESSFULLY${NC}"
+echo -e "${GREEN}============================================================${NC}"
 
-echo "Then open:"
 echo
-echo "  ${NS3_DIR}/netanim-test.xml"
+echo "You can now use:"
 echo
-
-echo "For simulations:"
+echo "    ns3"
 echo
-echo "  cd ${NS3_DIR}"
-echo "  nano scratch/congestion.cc"
-echo "  ns3 build"
-echo "  ns3 run congestion"
-echo "  netanim"
+echo "    netanim"
 echo
-
-echo -e "${GREEN}Everything is ready.${NC}"
+echo "For example:"
+echo
+echo "    cd ${NS3_DIR}"
+echo "    ns3 run install-test"
+echo
+echo "Then open the generated animation with:"
+echo
+echo "    netanim ${XML_FILE}"
+echo
+echo "Or simply:"
+echo
+echo "    netanim"
+echo
+echo "and open:"
+echo
+echo "    ${XML_FILE}"
+echo
+echo "============================================================"
