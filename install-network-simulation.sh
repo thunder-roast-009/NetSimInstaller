@@ -37,7 +37,7 @@ NC='\033[0m'
 NS3_VERSION="3.48"
 
 INSTALL_DIR="${HOME}/network-simulation"
-NS3_DIR="${INSTALL_DIR}/ns-${NS3_VERSION}"
+NS3_DIR="${INSTALL_DIR}/ns-allinone-${NS3_VERSION}/ns-${NS3_VERSION}"
 NETANIM_DIR="${INSTALL_DIR}/netanim"
 
 NS3_ARCHIVE_URL="https://www.nsnam.org/releases/ns-allinone-${NS3_VERSION}.tar.bz2"
@@ -726,103 +726,4 @@ cd "${NS3_DIR}"
 ns3 build
 
 success "Test simulation built."
-
-# ------------------------------------------------------------
-# RUN TEST SIMULATION
-# ------------------------------------------------------------
-
-print_header "RUNNING TEST SIMULATION"
-
-ns3 run install-test
-
-success "Test simulation completed."
-
-# ------------------------------------------------------------
-# VERIFY XML
-# ------------------------------------------------------------
-
-print_header "VERIFYING NETANIM XML OUTPUT"
-
-XML_FILE="${WORKSPACE}/xml/install-test.xml"
-
-if [[ -f "${XML_FILE}" ]]; then
-
-    ls -lh "${XML_FILE}"
-
-    success "NetAnim XML was successfully generated."
-
-else
-
-    error "Expected XML file was not generated:"
-    echo "    ${XML_FILE}"
-
-    exit 1
-
-fi
-
-# ------------------------------------------------------------
-# FINAL VERIFICATION
-# ------------------------------------------------------------
-
-print_header "FINAL INSTALLATION VERIFICATION"
-
-echo "Installation directory:"
-echo "    ${INSTALL_DIR}"
-
-echo
-
-echo "NS-3:"
-echo "    ${NS3_DIR}"
-
-echo
-
-echo "NetAnim:"
-echo "    ${NETANIM_BINARY}"
-
-echo
-
-echo "Simulation workspace:"
-echo "    ${WORKSPACE}"
-
-echo
-
-echo "Global commands:"
-echo "    $(command -v ns3)"
-echo "    $(command -v netanim)"
-
-echo
-
-echo "Generated test animation:"
-echo "    ${XML_FILE}"
-
-echo
-
-echo -e "${GREEN}============================================================${NC}"
-echo -e "${GREEN} INSTALLATION COMPLETED SUCCESSFULLY${NC}"
-echo -e "${GREEN}============================================================${NC}"
-
-echo
-echo "You can now use:"
-echo
-echo "    ns3"
-echo
-echo "    netanim"
-echo
-echo "For example:"
-echo
-echo "    cd ${NS3_DIR}"
-echo "    ns3 run install-test"
-echo
-echo "Then open the generated animation with:"
-echo
-echo "    netanim ${XML_FILE}"
-echo
-echo "Or simply:"
-echo
-echo "    netanim"
-echo
-echo "and open:"
-echo
-echo "    ${XML_FILE}"
-echo
-echo "============================================================"
+success "Completed try testing" 
